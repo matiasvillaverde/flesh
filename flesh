@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+umask 077
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+exec node --disable-warning=ExperimentalWarning "$here/host/cli.mjs" "$@"

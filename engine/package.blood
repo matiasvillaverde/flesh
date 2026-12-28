@@ -1,0 +1,5 @@
+Package {
+    name: "flesh"
+    version: "0.1.0"
+    entry: "flesh.main"
+}

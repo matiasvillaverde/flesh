@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f6">
+  <title>Flesh · Today</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap topline">
+      <button class="logo plain" data-page="today" aria-label="Flesh home"><img src="/icon.svg" alt="" width="34" height="34">Flesh</button>
+      <nav aria-label="Workspace">
+        <button data-page="today" aria-current="page">Today</button>
+        <button data-page="review">Review <span id="badge" hidden></span></button>
+        <button data-page="memory">Memory</button>
+        <button data-page="vault">Vault</button>
+      </nav>
+      <div class="tools">
+        <span id="demo" hidden>Demo</span>
+        <button class="plain icon-btn" id="settings" aria-label="Settings" title="Settings"></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <div id="heading"><h1>Today</h1></div>
+    <div id="banner" role="alert" hidden></div>
+    <div id="home" hidden>
+      <section id="workspace" aria-label="Daily workspace">
+        <div id="focus"></div>
+        <form id="ask" aria-label="Ask Flesh">
+          <div id="selected" hidden></div>
+          <textarea id="question" aria-label="Ask Flesh" placeholder="Ask Flesh, save a thought or add a task…" rows="2" maxlength="5000"></textarea>
+          <div class="controls">
+            <button type="button" class="plain" id="commands" title="Examples and tools">Tools</button>
+            <div class="mode"><select aria-label="Answer with" id="mode"><option value="offline">Offline</option></select></div>
+            <button type="button" class="plain" id="compare">Compare</button>
+            <label id="matches" hidden><input id="context" type="checkbox"> Use matches</label>
+            <label id="earlier" hidden><input id="previous" type="checkbox"> Last answer</label>
+            <button class="round" type="submit" id="submit" aria-label="Ask"></button>
+          </div>
+          <div id="usage" hidden></div>
+        </form>
+        <section id="answer" tabindex="-1" aria-label="Result" hidden></section>
+        <div id="tasks"></div>
+      </section>
+      <aside id="rail" aria-label="Reviews and recently saved"></aside>
+    </div>
+    <section id="library" hidden aria-label="Library"></section>
+    <p id="status" role="status">Opening your daybook…</p>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

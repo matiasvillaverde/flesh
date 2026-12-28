@@ -1,0 +1,43 @@
+namespace flesh
+
+/// v1. A single bounded JSON document on stdin. The host retains all authority
+/// over credentials, review identity, database transactions and provider I/O.
+@derive(std.Json)
+struct Request {
+    op: str
+    text: str
+    mode: str
+    hint: str
+    now: u64
+    tonight: u64
+    rows: Vec<Record>
+}
+
+@derive(std.Json)
+struct Record {
+    id: str
+    kind: str
+    title: str
+    body: str
+    due: u64
+    expires: u64
+    updated: u64
+    urgent: bool
+}
+
+fn perform(req: Request) -> str {
+    if req.op == "plan" { return std.json.encode(decide(req.text, req.mode, req.hint)) }
+    if req.op == "agenda" { return std.json.encode(agenda(req.rows, req.now, req.tonight)) }
+    if req.op == "search" { return std.json.encode(search(req.text, req.rows, req.now)) }
+    if req.op == "weigh" { return std.json.encode(weigh(req.text)) }
+    if req.op == "instructions" { return std.json.encode(instructions(req.text)) }
+    if req.op == "version" { return std.json.encode("flesh/1") }
+    std.json.encode(blocked("Unknown operation."))
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let buf = std.sys.Stdio.read_all_bytes(8388608)?
+    let req = std.json.decode_bytes<Request>(buf)?
+    let result = perform(req)
+    std.sys.Stdio.write_out("$result\n")?
+}

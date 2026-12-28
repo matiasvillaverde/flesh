@@ -1,0 +1,112 @@
+namespace flesh
+
+@derive(std.Json)
+struct Plan {
+    intent: str
+    value: str
+    action: str
+    reason: str
+}
+
+fn blocked(reason: str) -> Plan {
+    Plan { intent: "none", value: "", action: "stop", reason: reason.clone() }
+}
+
+fn capture(kind: str, value: str) -> Plan {
+    if value.is_empty() { return blocked("Give me some text to save.") }
+    Plan { intent: kind.clone(), value: value.clone(), action: "review", reason: "Review this local draft before adding it to your daybook." }
+}
+
+fn read_local(intent: str, value: str, reason: str) -> Plan {
+    Plan { intent: intent.clone(), value: value.clone(), action: "read", reason: reason.clone() }
+}
+
+/// A model may name a goal. It can supply neither a tool argument nor a grant.
+fn consult(intent: str, value: str, mode: str) -> Plan {
+    if value.is_empty() { return blocked("What should I work on?") }
+    if mode == "chatgpt" {
+        return Plan { intent: intent.clone(), value: value.clone(), action: "preview", reason: "Review exactly what leaves this device." }
+    }
+    if mode == "local" {
+        return Plan { intent: intent.clone(), value: value.clone(), action: "infer", reason: "Use the selected loopback model." }
+    }
+    let guidance = if intent == "decide" {
+        "Try Compare for an offline recommendation. Here are related entries."
+    } else if intent == "draft" {
+        "Choose a model to write a draft. Here are related entries."
+    } else {
+        "Models are off. I can look for matching sources here."
+    }
+    read_local("find", value, guidance)
+}
+
+fn is_external(verb: str) -> bool {
+    verb == "send" || verb == "mail" || verb == "email" || verb == "publish" ||
+    verb == "post" || verb == "transfer" || verb == "pay" || verb == "buy" ||
+    verb == "install" || verb == "run" || verb == "execute" || verb == "approve"
+}
+
+fn decide(text: str, mode: str, hint: str) -> Plan {
+    if mode != "offline" && mode != "local" && mode != "chatgpt" {
+        return blocked("Unknown model mode.")
+    }
+    let raw = text.trim()
+    let line = if raw.lower().starts_with("please ") {
+        (raw.splitn(" ", 2).get(1) ?? "").trim()
+    } else { raw.clone() }
+    if line.is_empty() { return blocked("Tell me what you need.") }
+    let lower = line.lower()
+    let parts = line.splitn(" ", 2)
+    let first = parts.get(0) ?? ""
+    let word = first.lower()
+    let command = word.strip_prefix("/") ?? word
+    let verb = command.strip_suffix(":") ?? command
+    let rest = (parts.get(1) ?? "").trim()
+
+    if lower == "help" || word == "/help" || lower == "?" { return read_local("help", "", "Here is what I can do.") }
+    if verb == "today" || verb == "brief" || verb == "agenda" || lower == "what's next?" ||
+        lower == "what is next?" || lower == "what should i do first?" {
+        return read_local("today", "", "Deadlines first, then priorities.")
+    }
+    if verb == "remember" || verb == "memory" {
+        return capture("memory", rest.strip_prefix("that ") ?? rest)
+    }
+    if verb == "note" || verb == "save" { return capture("note", rest) }
+    if verb == "task" || verb == "todo" { return capture("task", rest) }
+    if verb == "put" || verb == "add" {
+        for suffix in [" on my list", " to my list", " to my tasks", " on my to-do list", " to my to-do list"] {
+            if rest.ends_with(suffix) { return capture("task", rest.strip_suffix(suffix) ?? rest) }
+        }
+    }
+    if verb == "remind" {
+        let task = rest.strip_prefix("me to ") ?? rest
+        return capture("task", task)
+    }
+    if verb == "find" || verb == "search" || verb == "recall" {
+        if rest.is_empty() { return blocked("Give me a word or phrase to look for.") }
+        return read_local("find", rest, "I searched your active tasks, memories and notes.")
+    }
+    if verb == "forget" || verb == "delete" || verb == "remove" || verb == "edit" || verb == "complete" {
+        return read_local("find", rest, "Select the exact entry before changing it.")
+    }
+    if is_external(verb) {
+        return blocked("I can draft text for you. I cannot send, spend, run commands or approve requests.")
+    }
+    if verb == "weigh" && (word == "/weigh" || rest.contains("|") || rest.contains(":")) { return read_local("weigh", rest, "Value counts twice. Effort and risk each cost one point.") }
+    if verb == "ask" { return consult("answer", rest, mode) }
+    if verb == "draft" { return consult("draft", rest, mode) }
+    if verb == "decide" || verb == "compare" || verb == "weigh" { return consult("decide", rest, mode) }
+    if lower.starts_with("help me choose ") || lower.starts_with("help me pick ") ||
+        lower.starts_with("help me decide ") || (lower.starts_with("should i ") && lower.contains(" or ")) {
+        return consult("decide", line, mode)
+    }
+    if word.starts_with("/") { return blocked("Unknown command. Try /help.") }
+
+    if hint == "route" && mode == "local" {
+        return Plan { intent: "classify", value: line, action: "classify", reason: "Ask the local decision model for a suggestion." }
+    }
+    if hint == "today" { return read_local("today", "", "The local model suggested checking your day.") }
+    if hint == "find" { return read_local("find", line, "The local model suggested a lookup.") }
+    if hint == "decide" || hint == "draft" { return consult(hint, line, mode) }
+    consult("answer", line, mode)
+}

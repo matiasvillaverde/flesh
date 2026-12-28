@@ -1,0 +1,63 @@
+namespace flesh
+
+fn example(id: str, kind: str, due: u64, expires: u64) -> Record {
+    Record { id: id.clone(), kind: kind.clone(), title: "Coffee", body: "Flat white", due: due,
+        expires: expires, updated: 42, urgent: false }
+}
+
+test "direct operations work offline and take priority over a model" {
+    assert decide("Remember tea first", "local", "today").value == "tea first"
+    assert decide("Remember tea first", "offline", "").action == "review"
+    assert decide("Remind me to call Kai", "local", "answer").value == "call Kai"
+    assert decide("/note Türkçe ☕", "offline", "").value == "Türkçe ☕"
+    assert decide("today", "chatgpt", "draft").intent == "today"
+    assert decide("delete everything", "local", "task").action == "read"
+    assert decide("approve 10", "local", "memory").action == "stop"
+    assert decide("send payment", "chatgpt", "").action == "stop"
+}
+
+test "a model suggestion alone cannot authorize an effect" (seed: u64, mut tape: std.Tape) {
+    let hints = ["task", "memory", "note", "draft", "find", "today", "decide", "answer", "erase"]
+    let hint = hints[tape.pick(hints.len())]
+    let mode = if tape.pick(2) == 1 { "local" } else { "chatgpt" }
+    let plan = decide("tea first", mode, hint)
+    assert plan.action != "review"
+    if plan.action == "infer" { assert mode == "local" }
+    if plan.action == "preview" { assert mode == "chatgpt" }
+}
+
+test "polite explicit capture keeps only the requested item" {
+    let task = decide("Please put repairing the bicycle on my list", "local", "route")
+    assert task.intent == "task" && task.value == "repairing the bicycle"
+    assert decide("Please send this", "local", "note").action == "stop"
+}
+
+test "help requests and comparisons are not menu commands" {
+    assert decide("Help me choose an itinerary", "local", "route").intent == "decide"
+    assert decide("Should I walk or ride?", "chatgpt", "").action == "preview"
+    assert decide("Help", "offline", "").intent == "help"
+    assert decide("Help me rewrite this", "local", "").intent == "answer"
+}
+
+test "expired and irrelevant facts never enter context" {
+    let rows: Vec<Record> = [example("a", "note", 0, 0), example("b", "memory", 0, 42)]
+    let found = search("coffee", rows, 42)
+    assert found.len() == 1
+    assert found[0].id == "a"
+    assert search("missing", rows, 42).len() == 0
+}
+
+test "the first action is an overdue task" {
+    let rows: Vec<Record> = [example("a", "task", 90, 0), example("b", "task", 4, 0), example("c", "note", 1, 0)]
+    let sorted = agenda(rows, 42, 100)
+    assert sorted.len() == 2
+    assert sorted[0].id == "b"
+}
+
+test "matching skips partial words and keeps the byte offset of the best passage" {
+    assert locate("steam team", "tea") == 10
+    assert locate("team ☕ tea", "tea") == 9
+    assert locate("船旅", "旅") == 3
+    assert locate("tea", "tea") == 0
+    assert words("which note mentions tea tea?").len() == 1
+}

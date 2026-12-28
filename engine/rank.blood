@@ -1,0 +1,137 @@
+namespace flesh
+
+@derive(std.Json)
+struct Pick {
+    id: str
+    score: u64
+    tie: u64
+    why: str
+    anchor: u64
+}
+
+fn live(row: Record, now: u64) -> bool {
+    row.expires == 0 || row.expires > now
+}
+
+/// Do not let a distant deadline displace an overdue task. Ties use earliest due.
+fn urgency(row: Record, now: u64, tonight: u64) -> Pick {
+    let score: u64 = 10
+    let why = "No deadline"
+    if row.due > 0 && row.due <= now {
+        score = 80
+        why = "Due now"
+    } else if row.due > 0 && row.due < tonight {
+        score = 60
+        why = "Due today"
+    } else if row.urgent {
+        score = 40
+        why = "Marked important"
+    } else if row.due > 0 {
+        score = 20
+        why = "Coming up"
+    }
+    if row.urgent { score += 1 }
+    let tie = if row.due == 0 { row.updated } else { row.due }
+    Pick { id: row.id.clone(), score: score, tie: tie, why: why, anchor: 0 }
+}
+
+fn order(move picks: Vec<Pick>) -> Vec<Pick> {
+    let result = move picks
+    result.sort_by { a, b =>
+        if a.score != b.score { b.score.cmp(a.score) }
+        else if a.tie != b.tie { a.tie.cmp(b.tie) }
+        else { a.id.cmp(b.id) }
+    }
+    result
+}
+
+fn agenda(rows: Vec<Record>, now: u64, tonight: u64) -> Vec<Pick> {
+    let picks: Vec<Pick> = []
+    for row in rows {
+        if row.kind == "task" && live(row, now) {
+            picks.push(urgency(row, now, tonight))
+        }
+    }
+    order(move picks)
+}
+
+fn meaningful(word: str) -> bool {
+    word.len() > 1 && word != "an" && word != "and" && word != "or" &&
+    word != "where" && word != "when" && word != "which" && word != "how" &&
+    word != "is" && word != "my" && word != "what" && word != "are" && word != "for" &&
+    word != "the" && word != "about" && word != "me" && word != "can" && word != "you" &&
+    word != "to" && word != "do" && word != "of" && word != "in" && word != "with" &&
+    word != "did" && word != "was" && word != "on" && word != "only" && word != "at" &&
+    word != "note" && word != "notes" && word != "mentions" && word != "give" && word != "this"
+}
+
+fn words(text: str) -> Vec<str> {
+    let terms: Vec<str> = []
+    for raw in text.split_whitespace() {
+        let word = raw.replace("?", "").replace(",", "").replace(".", "").replace("!", "")
+        if meaningful(word) && !terms.contains(word) { terms.push(word) }
+        if terms.len() == 24 { break }
+    }
+    terms
+}
+
+/// Return a UTF-8 byte offset in the lowercased text, or the end on a miss.
+/// Check ASCII word boundaries while preserving literal matches in unsegmented scripts.
+fn locate(text: str, word: str) -> u64 {
+    if word.is_empty() { return text.len() }
+    let from: u64 = 0
+    while from < text.len() {
+        let pos = text.find_from(word, from) ?? text.len()
+        if pos == text.len() { return pos }
+        let end = pos + word.len()
+        let left = pos == 0 || !std.text.is_ascii_alnum(word.byte(0)) ||
+            !std.text.is_ascii_alnum(text.byte(pos - 1))
+        let right = end == text.len() || !std.text.is_ascii_alnum(word.byte(word.len() - 1)) ||
+            !std.text.is_ascii_alnum(text.byte(end))
+        if left && right { return pos }
+        from = end
+    }
+    text.len()
+}
+
+fn relevance(row: Record, phrase: str, terms: Vec<str>) -> Pick {
+    let heading = row.title.lower()
+    let content = row.body.lower()
+    let score: u64 = 0
+    let why = "Matching words"
+    let anchor: u64 = 0
+    let longest: u64 = 0
+    for word in terms {
+        let pos = locate(content, word)
+        if locate(heading, word) < heading.len() { score += 6 }
+        else if pos < content.len() { score += 2 }
+        if pos < content.len() && word.len() > longest {
+            anchor = pos
+            longest = word.len()
+        }
+    }
+    let exact = locate(content, phrase)
+    if exact < content.len() { anchor = exact }
+    if heading == phrase {
+        score += 100
+        why = "Exact title"
+    } else if locate(heading, phrase) < heading.len() || exact < content.len() {
+        score += 32
+        why = "Exact phrase"
+    }
+    Pick { id: row.id.clone(), score: score, tie: 0, why: why, anchor: anchor }
+}
+
+fn search(text: str, rows: Vec<Record>, now: u64) -> Vec<Pick> {
+    let phrase = text.lower().trim()
+    let picks: Vec<Pick> = []
+    if phrase.is_empty() { return picks }
+    let terms = words(phrase)
+    for row in rows {
+        if live(row, now) && (row.kind == "note" || row.kind == "memory" || row.kind == "task") {
+            let item = relevance(row, phrase, terms)
+            if item.score > 0 { picks.push(item) }
+        }
+    }
+    order(move picks)
+}

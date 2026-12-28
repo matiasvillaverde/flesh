@@ -1,0 +1,256 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ChatGPT } from '../host/chatgpt.mjs'
+import { code, fixture, review, server } from './fixtures.mjs'
+import { identity } from './identity.mjs'
+
+function setup(t) {
+  const provider = identity()
+  const f = fixture(t, provider)
+  const preview = async (text = '/ask ferry', context = false) =>
+    (await f.ask(text, {mode:'chatgpt',model:'test-model',context})).preview
+  const send = (p, accept = true) => f.app.reviewCloud(review(p,accept), new AbortController().signal, ()=>{})
+  const dispatched = () => provider.calls.filter(x => x.url.endsWith('/responses'))
+  return {...f,...provider,preview,send,dispatched}
+}
+
+test('published dynamic registration, callback PKCE, account label and model filtering', async t => {
+  const f = setup(t)
+  const params = await f.begin(f.cloud)
+  assert.equal(params.get('client_id'),'dynamic_agent_client')
+  assert.equal(params.get('agent_name_hint'),'Flesh')
+  assert.match(params.get('ext_agent_host_id'),/^urn:uuid:/)
+  assert.equal(params.get('redirect_uri'),'http://127.0.0.1:3088/auth/callback')
+  assert.equal(params.get('code_challenge_method'),'S256')
+  assert.match(params.get('scope'),/chatgpt\.tokens\.use\.direct/)
+  const status = await f.cloud.finish(f.callback(params))
+  assert.equal(status.models.length,1)
+  assert.equal(status.models[0].slug,'test-model')
+  assert.equal(status.welcome,true)
+  f.cloud.dismiss()
+  assert.equal(f.cloud.status().welcome,false)
+  assert.equal(f.calls[0].body.client_id,'oaiapp_fixture')
+  assert(!('client_secret' in f.calls[0].body))
+  const restart = new ChatGPT(f.store,f.fetch)
+  assert.equal(restart.status().active,null)
+  const again = await f.begin(restart,status.active)
+  assert.equal(again.get('ext_agent_host_id'),params.get('ext_agent_host_id'))
+  assert.equal(again.get('client_id'),'oaiapp_fixture')
+  assert.notEqual(again.get('nonce'),params.get('nonce'))
+  assert(!again.has('agent_name_hint'))
+  assert(!again.has('id_token_hint'))
+  const status2 = await restart.finish(f.callback(again,null))
+  assert.equal(status2.active,status.active)
+  assert.equal(status2.welcome,false)
+  assert.doesNotMatch(JSON.stringify(f.app.state()),/fixture-access|fixture-refresh|id_token|code_verifier/)
+  assert(!readFileSync(join(f.dir,'flesh.sqlite')).includes(Buffer.from('fixture-access')))
+})
+
+test('mismatched and replayed callback state, duplicate claims and decline all stop before exchange', async t => {
+  const f = setup(t)
+  const p = await f.begin(f.cloud)
+  const bad = f.callback(p)
+  bad.set('state','wrong')
+  await assert.rejects(f.cloud.finish(bad),code('sign_in'))
+  const repeated = f.callback(p)
+  repeated.append('state',p.get('state'))
+  await assert.rejects(f.cloud.finish(repeated),code('sign_in'))
+  const decline = f.callback(p)
+  decline.set('error','access_denied')
+  await assert.rejects(f.cloud.finish(decline),code('sign_in'))
+  await assert.rejects(f.cloud.finish(f.callback(p)),code('sign_in'))
+  assert.equal(f.calls.length,0)
+})
+test('unverified, expired, wrong audience or nonce identity never opens inference',async t=>{
+  const f = setup(t)
+  for(const options of [{expired:true},{audience:'other'},{nonce:'wrong'}]) {
+    Object.assign(f.options,{expired:false,audience:null,nonce:null},options)
+    await assert.rejects(f.signIn(f.cloud),code('sign_in'))
+    await assert.rejects(f.preview(),code('sign_in'))
+  }
+  assert.equal(f.cloud.status().active,null)
+  assert.equal(f.dispatched().length,0)
+})
+test('identity-only scope creates a disabled account. Reconsent reuses its client', async t => {
+  const f = setup(t)
+  f.options.scope='openid profile email'
+  const state = await f.signIn(f.cloud)
+  assert(state.accounts[0].disabled)
+  assert(!state.active)
+  assert(!f.calls.some(c=>c.url.endsWith('/models')))
+  await assert.rejects(f.preview(),code('sign_in'))
+  const p = await f.begin(f.cloud,state.accounts[0].key)
+  assert.equal(p.get('client_id'),'oaiapp_fixture')
+  assert.equal(p.get('prompt'),'consent')
+})
+test('account identity changes, client changes and model substitutions cannot reuse a preview',async t=>{
+  const f = setup(t)
+  const a = await f.signIn(f.cloud)
+  const p = await f.preview()
+  const before = f.calls.length
+  await assert.rejects(f.signIn(f.cloud,a.active,'other-client'),code('sign_in'))
+  assert.equal(f.calls.length,before)
+  f.options.subject='person-B'
+  await assert.rejects(f.signIn(f.cloud,a.active),code('sign_in'))
+  const b = await f.signIn(f.cloud,undefined,'different-client')
+  assert.notEqual(b.active,a.active)
+  assert.equal(b.accounts.length,2)
+  await assert.rejects(f.send(p),code('sign_in'))
+  await assert.rejects(f.ask('/ask swap',{mode:'chatgpt',model:'private-id'}),code('bad_model'))
+  assert.equal(f.dispatched().length,0)
+})
+test('only explicit review sends exactly one streaming Responses request', async t=>{
+  const f = setup(t)
+  await f.signIn(f.cloud)
+  f.create('note','Ferry','Northern lights')
+  const p = await f.preview()
+  assert.doesNotMatch(p.prompt.input,/Northern lights/)
+  assert.equal(f.dispatched().length,0)
+  await assert.rejects(f.send({...p,digest:'wrong'}),code('preview_gone'))
+  assert.equal(f.dispatched().length,0)
+  assert.equal((await f.send(p)).text,'A complete answer.')
+  await assert.rejects(f.send(p),code('preview_gone'))
+  const calls = f.dispatched()
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].url,'https://api.openai.com/v1/responses')
+  assert.equal(calls[0].auth,'Bearer fixture-access')
+  assert.deepEqual(calls[0].body,{model:'test-model', store:false, stream:true, instructions:p.prompt.instructions,
+    input:[{role:'user',content:p.prompt.input}]})
+  assert.equal(f.store.receipts()[0].outcome,'completed')
+  assert.doesNotMatch(JSON.stringify(f.store.receipts()),/Northern lights|ferry|fixture-access/)
+})
+test('cloud consent binds current sources, expiry and decline',async t=>{
+  const f=setup(t)
+  await f.signIn(f.cloud)
+  const note = f.create('note','Ferry','River crossing')
+  const p = await f.preview('/ask ferry',true)
+  assert.match(p.prompt.input,/River crossing/)
+  f.update(note,'Island crossing')
+  await assert.rejects(f.send(p),code('source_changed'))
+  const later = await f.preview()
+  f.advance(120000)
+  await assert.rejects(f.send(later),code('preview_gone'))
+  const discarded = await f.preview()
+  assert.equal((await f.send(discarded,false)).type,'discarded')
+  await assert.rejects(f.send(discarded),code('preview_gone'))
+  assert.equal(f.dispatched().length,0)
+})
+test('auth refresh rotates in one exchange and sign out revokes the newest session',async t=>{
+  const f = setup(t)
+  f.options.life = 30
+  const a = await f.signIn(f.cloud)
+  assert.equal(f.calls.filter(x=>x.body?.grant_type==='refresh_token').length,1)
+  assert.equal(f.calls.find(x=>x.url.endsWith('/models')).auth,'Bearer fresh-credential')
+  const p = await f.preview()
+  assert.deepEqual(await f.cloud.signOut(a.active),{revoked:true})
+  const revoke=f.calls.at(-1)
+  assert.equal(revoke.url,'https://auth.openai.com/api/accounts/oauth/revoke')
+  assert.equal(revoke.body.token,'rotated-credential')
+  assert.equal(f.cloud.status().accounts[0].signedIn,false)
+  await assert.rejects(f.send(p))
+  assert.equal(f.dispatched().length,0)
+})
+test('plan limits, nonterminal streams and ambiguous network failures have no automatic replay',async t=>{
+  const f=setup(t)
+  await f.signIn(f.cloud)
+  const cases = [[429,'usage_limit'],[403,'ineligible'],[503,'plan_unavailable'],[401,'sign_in'],[502,'model_response']]
+  for(const [status,expected] of cases){
+    f.options.status=status
+    const p=await f.preview()
+    await assert.rejects(f.send(p),code(expected))
+    await assert.rejects(f.send(p),code('preview_gone'))
+  }
+  f.options.status=200
+  f.options.missingEnd=true
+  await assert.rejects(f.send(await f.preview()),code('incomplete'))
+  f.options.throw=true
+  await assert.rejects(f.send(await f.preview()),code('provider_offline'))
+  assert.equal(f.dispatched().length,cases.length+2)
+  assert(f.store.receipts().every(x=>x.outcome==='unconfirmed'))
+  assert.doesNotMatch(JSON.stringify(f.store.receipts()),/UPSTREAM|provider message/)
+})
+
+test('real HTTP callback and authenticated preview use the same local-only registration', async t=>{
+  const provider=identity()
+  const f=await server(t,provider)
+  const p=await provider.begin(f.cloud,null,f.origin)
+  const callback=await fetch(p.get('redirect_uri')+'?'+provider.callback(p))
+  assert.match(await callback.text(),/Connected/)
+  const ask=await f.post('ask',{text:'/ask Hello',mode:'chatgpt',model:'test-model'})
+  const result=JSON.parse(await ask.text()).result
+  assert.equal(result.type,'preview')
+  const cloud=await f.post('cloud',review(result.preview))
+  const rows=(await cloud.text()).trim().split('\n').map(l=>JSON.parse(l))
+  assert.equal(rows.at(-1).result.text,'A complete answer.')
+  assert.equal(rows.at(-1).result.tokens,12)
+})
+
+test('sign out cannot be undone by an in-flight returning authorization', async t => {
+  const f = setup(t)
+  const {active} = await f.signIn(f.cloud)
+  const p = await f.begin(f.cloud,active)
+  const exchange = f.cloud.finish(f.callback(p))
+  const leaving = f.cloud.signOut(active)
+  await assert.rejects(f.cloud.select(active),code('sign_in'))
+  await assert.rejects(exchange,code('sign_in'))
+  assert.deepEqual(await leaving,{revoked:true})
+  const status = f.cloud.status()
+  assert.equal(status.active,null)
+  assert.equal(status.accounts[0].signedIn,false)
+  assert.equal(f.calls.filter(c=>c.url.endsWith('/models')).length,1)
+  assert.equal(f.dispatched().length,0)
+})
+
+test('temporary revocation failures retry once, fail visibly and close this session', async t=>{
+  const f = setup(t)
+  const {active} = await f.signIn(f.cloud)
+  f.options.revoke = 503
+  assert.deepEqual(await f.cloud.signOut(active),{revoked:false})
+  assert.equal(f.calls.filter(c=>c.url.endsWith('/revoke')).length,2)
+  assert.equal(f.cloud.status().accounts[0].signedIn,false)
+  await assert.rejects(f.preview(),code('sign_in'))
+})
+
+test('a concurrent edit or timeout during credential access cancels dispatch', async t => {
+  const f = setup(t)
+  await f.signIn(f.cloud)
+  const note = f.create('note','Ferry','Northern lights')
+  const sending = f.send(await f.preview('/ask ferry',true))
+  f.update(note,'New information')
+  await assert.rejects(sending,code('source_changed'))
+  const waiting = f.send(await f.preview())
+  f.advance(120000)
+  await assert.rejects(waiting,code('preview_gone'))
+  assert.equal(f.dispatched().length,0)
+  assert.equal(f.store.receipts().length,2)
+})
+
+test('selecting one source excludes similar titles, earlier answers, changes and expired facts', async t=>{
+  const f = setup(t)
+  await f.signIn(f.cloud)
+  const a = f.create('note','Travel','The tram is green.')
+  f.create('note','Travel','Other trip, private details.')
+  const only = item => ({mode:'chatgpt',model:'test-model',selected:{id:item.id,version:item.version}})
+  const ask = item => f.ask('/ask Describe it',only(item))
+  const {preview} = await ask(a)
+  assert.equal(preview.sources.length,1)
+  assert.equal(preview.sources[0].id,a.id)
+  assert.match(preview.prompt.input,/tram is green/)
+  assert.doesNotMatch(preview.prompt.input,/private details/)
+  await assert.rejects(f.ask('Today',only(a)),code('source_scope'))
+  await assert.rejects(f.ask('Remember car',only(a)),code('source_scope'))
+  await assert.rejects(f.ask('/ask Travel',{...only(a),previous:'old text'}),code('source_scope'))
+  await assert.rejects(f.ask('/ask Travel',{...only(a),context:true}),code('source_scope'))
+  f.update(a,'The tram is blue.')
+  await assert.rejects(ask(a),code('source_changed'))
+  await assert.rejects(f.send(preview),code('source_changed'))
+  const coffee = f.create('memory','Coffee','Milk',{expires:f.clock()+100})
+  const pending = await ask(coffee)
+  f.advance(101)
+  await assert.rejects(ask(coffee),code('source_changed'))
+  await assert.rejects(f.send(pending.preview),code('source_changed'))
+  assert.equal(f.store.reviews().length,0)
+  assert.equal(f.dispatched().length,0)
+})

@@ -1,0 +1,22 @@
+{
+  "name": "flesh-assistant",
+  "version": "0.1.0",
+  "description": "A local-first personal assistant with a decision engine written in Blood.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matiasvillaverde/flesh.git"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.13"
+  },
+  "scripts": {
+    "start": "./flesh",
+    "test": "./flesh check"
+  },
+  "optionalDependencies": {
+    "jose": "6.3.1"
+  }
+}
