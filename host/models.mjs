@@ -16,6 +16,7 @@ Examples:
 "Help me choose a laptop" -> decide
 "Write a thank you email" -> draft
 "Explain photosynthesis" -> answer
+Flesh handles public page reads with Blood Browser separately. You cannot request a visit.
 Select a label, never perform the request.`
 
 function endpoint(name, port) {

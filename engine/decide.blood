@@ -46,6 +46,59 @@ fn is_external(verb: str) -> bool {
     verb == "install" || verb == "run" || verb == "execute" || verb == "approve"
 }
 
+fn asks_about_browser(text: str) -> bool {
+    let question = text.strip_suffix("?") ?? text
+    if question == "/browse help" || question == "how does browsing work" { return true }
+    for prefix in ["can you ", "do you ", "how do i ", "how can i ", "how do i get you to "] {
+        let subject = question.strip_prefix(prefix) ?? ""
+        if subject == "browse" || subject == "browse the web" || subject == "use blood browser" ||
+            subject == "read links" || subject == "read a link" || subject == "read a public page" ||
+            subject == "read a web page" || subject == "read a website" { return true }
+    }
+    false
+}
+
+/// Only a direct request from the user may start a page read. The host checks
+/// the exact address again. A bare link, a saved record and a hint grant nothing.
+fn page_request(text: str) -> Plan {
+    let line = text.trim()
+    for start in ["can you ", "could you ", "would you "] {
+        if line.lower().starts_with(start) {
+            line = (line.splitn(" ", 3).get(2) ?? "").trim()
+            break
+        }
+    }
+    let lower = line.lower()
+    let parts = line.splitn(" ", 2)
+    let first = (parts.get(0) ?? "").lower()
+    let verb = first.strip_prefix("/") ?? first
+    let rest = (parts.get(1) ?? "").trim()
+    let usage = "To read one public page, use /browse https://example.com/ followed by an optional question."
+    if !lower.contains("https://") { return blocked(usage) }
+    let value = line.clone()
+    if !first.starts_with("/") {
+        for word in lower.split_whitespace() {
+            if word == "not" || word == "never" || word == "without" || word == "don't" || word == "don’t" || word == "avoid" {
+                return blocked(usage)
+            }
+        }
+    }
+    if verb == "browse" || verb == "read" || verb == "open" {
+        value = rest.clone()
+        for prefix in ["this page: ", "this link: ", "this page ", "this link ", "this: ", "this "] {
+            if rest.starts_with(prefix) { value = rest.strip_prefix(prefix) ?? rest; break }
+        }
+        if !value.lower().starts_with("https://") { return blocked(usage) }
+    } else {
+        let questions: Vec<str> = ["what", "what's", "which", "who", "where", "when", "why", "how", "does", "is", "are"]
+        let requests: Vec<str> = ["summarize", "summarise", "explain", "check"]
+        if first.starts_with("/") || (!questions.contains(verb) && !requests.contains(verb)) {
+            return blocked(usage)
+        }
+    }
+    Plan { intent: "browse", value: value, action: "fetch", reason: "Read a public page with Blood Browser." }
+}
+
 fn decide(text: str, mode: str, hint: str) -> Plan {
     if mode != "offline" && mode != "local" && mode != "chatgpt" {
         return blocked("Unknown model mode.")
@@ -63,7 +116,13 @@ fn decide(text: str, mode: str, hint: str) -> Plan {
     let verb = command.strip_suffix(":") ?? command
     let rest = (parts.get(1) ?? "").trim()
 
-    if lower == "help" || word == "/help" || lower == "?" { return read_local("help", "", "Here is what I can do.") }
+    if lower == "help" || word == "/help" || lower == "?" || lower == "what can you do?" {
+        return read_local("help", "", "Here is what I can do.")
+    }
+    let about = if verb == "ask" { rest.lower() } else { lower.clone() }
+    if asks_about_browser(about) {
+        return read_local("browser_info", "", "Blood Browser can read one public HTTPS page on request.")
+    }
     if verb == "today" || verb == "brief" || verb == "agenda" || lower == "what's next?" ||
         lower == "what is next?" || lower == "what should i do first?" {
         return read_local("today", "", "Deadlines first, then priorities.")
@@ -93,9 +152,13 @@ fn decide(text: str, mode: str, hint: str) -> Plan {
         return blocked("I can draft text for you. I cannot send, spend, run commands or approve requests.")
     }
     if verb == "weigh" && (word == "/weigh" || rest.contains("|") || rest.contains(":")) { return read_local("weigh", rest, "Value counts twice. Effort and risk each cost one point.") }
-    if verb == "ask" { return consult("answer", rest, mode) }
     if verb == "draft" { return consult("draft", rest, mode) }
     if verb == "decide" || verb == "compare" || verb == "weigh" { return consult("decide", rest, mode) }
+    if verb == "browse" || word == "/read" || lower.contains("https://") || lower.contains("http://") {
+        if verb == "ask" { return page_request(rest) }
+        return page_request(line)
+    }
+    if verb == "ask" { return consult("answer", rest, mode) }
     if lower.starts_with("help me choose ") || lower.starts_with("help me pick ") ||
         lower.starts_with("help me decide ") || (lower.starts_with("should i ") && lower.contains(" or ")) {
         return consult("decide", line, mode)

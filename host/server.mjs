@@ -84,8 +84,9 @@ export async function serve({ app, store, cloud, port = 0, demo = false }) {
         res.writeHead(200, { ...headers, 'Content-Type': 'application/x-ndjson; charset=utf-8' })
         res.flushHeaders()
         const onText = text => { if (!res.destroyed) res.write(line({ delta: text })) }
+        const onStatus = status => { if (!res.destroyed) res.write(line({ status })) }
         try {
-          const result = await (req.url === '/api/ask' ? app.ask(data, ctl.signal, onText) :
+          const result = await (req.url === '/api/ask' ? app.ask(data, ctl.signal, onText, onStatus) :
             app.reviewCloud(data, ctl.signal, onText))
           res.end(line({ result }))
         } catch (e) {

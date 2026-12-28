@@ -11,6 +11,7 @@ export const p = (text, cls = '') => node('p', cls, text)
 export const heading = title => node('h2', '', title)
 
 const icons = {
+  web: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2c5.5 5.4 5.5 14.6 0 20C6.5 16.6 6.5 7.4 12 2Z',
   add: 'M12 5v14M5 12h14',
   up: 'M12 20V4m-7 7 7-7 7 7',
   next: 'M4 12h16m-7-7 7 7-7 7',

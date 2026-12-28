@@ -128,7 +128,7 @@ fn search(text: str, rows: Vec<Record>, now: u64) -> Vec<Pick> {
     if phrase.is_empty() { return picks }
     let terms = words(phrase)
     for row in rows {
-        if live(row, now) && (row.kind == "note" || row.kind == "memory" || row.kind == "task") {
+        if live(row, now) && (row.kind == "note" || row.kind == "memory" || row.kind == "task" || row.kind == "web") {
             let item = relevance(row, phrase, terms)
             if item.score > 0 { picks.push(item) }
         }

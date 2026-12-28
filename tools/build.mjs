@@ -3,6 +3,8 @@ import { mkdirSync, renameSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { root, binary } from '../host/engine.mjs'
 import { Problem } from '../host/errors.mjs'
+import { installBrowser } from './browser.mjs'
+import { supported, version as browserVersion } from '../host/renderer.mjs'
 
 export async function build() {
   const cwd = join(root, 'engine')
@@ -21,4 +23,13 @@ export async function build() {
   chmodSync(tmp, 0o700)
   renameSync(tmp, binary)
   await import('./stamp.mjs')
+  if (supported && process.env.FLESH_BROWSER !== 'off') {
+    try {
+      await installBrowser()
+      console.log('Verified Blood Browser ' + browserVersion)
+    } catch (error) {
+      if (error.code !== 'browser_install') throw error
+      console.error(error.message + ' Local tools are ready. Retry with ./flesh browser install.')
+    }
+  }
 }

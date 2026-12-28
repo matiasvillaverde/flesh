@@ -30,7 +30,7 @@ fn perform(req: Request) -> str {
     if req.op == "agenda" { return std.json.encode(agenda(req.rows, req.now, req.tonight)) }
     if req.op == "search" { return std.json.encode(search(req.text, req.rows, req.now)) }
     if req.op == "weigh" { return std.json.encode(weigh(req.text)) }
-    if req.op == "instructions" { return std.json.encode(instructions(req.text)) }
+    if req.op == "instructions" { return std.json.encode(instructions(req.text, req.hint)) }
     if req.op == "version" { return std.json.encode("flesh/1") }
     std.json.encode(blocked("Unknown operation."))
 }

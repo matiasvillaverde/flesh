@@ -34,15 +34,17 @@
         <div id="focus"></div>
         <form id="ask" aria-label="Ask Flesh">
           <div id="selected" hidden></div>
-          <textarea id="question" aria-label="Ask Flesh" placeholder="Ask Flesh, save a thought or add a task…" rows="2" maxlength="5000"></textarea>
+          <textarea id="question" aria-label="Ask Flesh" placeholder="Ask Flesh, read a link or save a thought…" rows="2" maxlength="5000"></textarea>
           <div class="controls">
-            <button type="button" class="plain" id="commands" title="Examples and tools">Tools</button>
-            <div class="mode"><select aria-label="Answer with" id="mode"><option value="offline">Offline</option></select></div>
+            <button type="button" class="plain" id="commands" aria-label="Tools" title="Examples and tools"><span>Tools</span></button>
+            <div class="mode"><select aria-label="Answer with" id="mode"><option value="offline">No model</option></select></div>
+            <button type="button" class="plain" id="browse" title="Read a public page with Blood Browser">Browse</button>
             <button type="button" class="plain" id="compare">Compare</button>
             <label id="matches" hidden><input id="context" type="checkbox"> Use matches</label>
             <label id="earlier" hidden><input id="previous" type="checkbox"> Last answer</label>
             <button class="round" type="submit" id="submit" aria-label="Ask"></button>
           </div>
+          <div id="web-hint" class="meta" role="status" hidden></div>
           <div id="usage" hidden></div>
         </form>
         <section id="answer" tabindex="-1" aria-label="Result" hidden></section>

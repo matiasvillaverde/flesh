@@ -317,6 +317,89 @@ function markdownPicker() {
   return file
 }
 
+function browserInfo() {
+  const b = state.tools.browse
+  return b.ready ? b.name + ' ' + b.version + ' · ' + b.description : b.message
+}
+
+function webHint() {
+  const hint = $('web-hint')
+  hint.hidden = !state || !!selected || !/(https?:\/\/|^\s*\/browse\b)/i.test(question.value)
+  if (hint.hidden) return
+  const b = state.tools.browse
+  hint.textContent = b.ready ? 'Asking about a link contacts that site. Use /browse for a public HTTPS page. Keep private links out.' : b.message
+}
+
+function browse() {
+  const tool = state.tools.browse
+  if (!tool.ready) return show(tool.name, p(tool.message), div('actions', button('Close', hide)))
+  const draft = question.value.trim()
+  const pasted = /^https:\/\/\S+$/i.test(draft)
+  const address = input('url', pasted ? draft : '')
+  address.placeholder = 'https://example.com/'
+  address.required = true
+  address.maxLength = 2048
+  address.spellcheck = false
+  address.setAttribute('autofocus', '')
+  const mode = $('mode').value
+  const ask = input('text')
+  ask.maxLength = 2500
+  ask.placeholder = 'What are the main points?'
+  const form = node('form', 'read-page', field('Public HTTPS address', address,
+    'The site sees this request. Leave out private links, sign-ins and query strings.'))
+  if (mode !== 'offline') form.append(field('Question about the page (optional)', ask,
+    mode === 'chatgpt' ? 'Review the exact excerpt and question before sending them to ChatGPT.' :
+      'With a question, your local model receives an excerpt. Your notes stay out of this request.'))
+  const submit = node('button', 'btn primary', 'Read page')
+  submit.type = 'submit'
+  form.append(div('actions', button('Cancel', hide), submit))
+  form.onsubmit = e => {
+    e.preventDefault()
+    const text = ('/browse ' + address.value.trim() + ' ' + ask.value.trim()).trim()
+    const keep = !!draft && !pasted
+    if (!keep) { question.value = text; webHint() }
+    hide()
+    run('ask', { text, mode, ...(mode === 'chatgpt' && { model:selectedModel }) }, keep)
+  }
+  show(tool.name, p(tool.description, 'intro'), form)
+}
+
+function pageView(source, result) {
+  const { url, title, body, readAt, until, clipped } = source
+  const site = new URL(url).hostname
+  const original = link(url, url)
+  original.title = 'Open in your usual browser'
+  const reading = result.type === 'page'
+  const article = node('article', 'page-reading',
+    node('h3', '', title),
+    p(original, 'meta'),
+    p('Read ' + stamp(readAt) + (clipped ? ' · Excerpt' : '') + ' · Unsaved', 'meta'))
+  const copy = p(reading && body.startsWith(title + '\n') ?
+    body.slice(title.length).trimStart() || body : body, 'prose page-text')
+  copy.tabIndex = 0
+  copy.setAttribute('role', 'region')
+  copy.setAttribute('aria-label', 'Page text')
+  const actions = div('actions page-actions')
+  actions.append(button('Ask about this page', () => {
+    const provider = $('mode').value !== 'offline' ? $('mode').value :
+      state.settings.local ? 'local' : state.chatgpt.models.length ? 'chatgpt' : null
+    if (!provider) return settings()
+    $('mode').value = provider
+    $('context').checked = $('previous').checked = false
+    selected = { page:source.id, title:site, until }
+    if (!question.value.trim() && result.question) question.value = result.question
+    modeControls()
+    question.focus()
+    question.scrollIntoView({ block:'center' })
+  }, 'btn ask-page', 'web'))
+  actions.append(button(clipped ? 'Save excerpt to Vault' : 'Save to Vault', () => editor('note', null, { title,
+    body:url + '\nRead ' + new Date(readAt).toISOString() + (clipped ? ' · Excerpt' : '') + '\n\n' + body
+  }), 'btn save-page', 'note'))
+  article.append(copy, actions)
+  if (reading) return article
+  return node('details', 'page-citation', node('summary', '', '[1] ' + site + ' · View source'), article)
+}
+
 function modeControls() {
   const mode = $('mode').value
   $('mode').dataset.active = mode
@@ -324,12 +407,20 @@ function modeControls() {
   const chip = $('selected')
   chip.hidden = !selected
   chip.replaceChildren()
-  if (selected) chip.append(span('', 'Only ' + selected.title + ' · v' + selected.version + ' · up to 900 characters'),
+  if (selected) chip.append(span('', selected.page ?
+    'Only ' + selected.title + ' · up to 4,800 characters · until ' + clock(selected.until) :
+    'Only ' + selected.title + ' · v' + selected.version + ' · up to 900 characters'),
     iconButton('close', 'Remove selected source', () => { selected = null; modeControls(); question.focus() }))
   $('compare').hidden = mode !== 'offline'
   $('matches').hidden = mode === 'offline' || !!selected
   $('earlier').hidden = mode === 'offline' || !lastAnswer || !!selected
   $('commands').hidden = !!selected
+  $('browse').hidden = !!selected
+  for (const action of document.querySelectorAll('.ask-page')) {
+    action.lastChild.textContent = state.settings.local || state.chatgpt.models.length ?
+      'Ask about this page' : 'Set up a model'
+  }
+  webHint()
   const usage = $('usage')
   usage.hidden = mode === 'offline'
   if (mode === 'chatgpt') {
@@ -368,7 +459,7 @@ function render() {
   else library()
   const mode = $('mode')
   const oldMode = mode.value
-  mode.replaceChildren(new Option('Offline', 'offline'))
+  mode.replaceChildren(new Option('No model', 'offline'))
   if (state.settings.local) mode.add(new Option('Local', 'local'))
   if (state.chatgpt.active && state.chatgpt.models.length) mode.add(new Option('ChatGPT', 'chatgpt'))
   mode.add(new Option('Set up models…', 'configure'))
@@ -435,7 +526,9 @@ function settings() {
   const { local, decision } = state.settings
   const account = state.chatgpt
   const contents = [
-    p('Offline tools run in Blood. Choose a provider in the question box when you want a model.', 'intro'),
+    p('Tasks, comparisons and search run offline. Choose a provider in the question box when you want a model.', 'intro'),
+    heading('Blood Browser'),
+    p(browserInfo(), 'meta'),
     heading('Local models'),
     p(local ? 'Answer · ' + local.name + ' on port ' + local.port :
       'Start a local model server. Choose one below to see its installed models.'),
@@ -552,9 +645,11 @@ function compare(choices = []) {
 function examples() {
   show('Try a tool', p('Choose a starting point. Edit it before you ask.', 'intro'),
     button('Compare options offline', () => compare(), 'btn'),
+    button('Read a page with Blood Browser', browse, 'btn', 'web'),
     ...state.examples.map(([name, text]) => button('', () => {
       hide()
       question.value = text
+      webHint()
       requestAnimationFrame(() => { question.focus(); question.select() })
     }, 'example')).map((b, i) => {
       const [name, text] = state.examples[i]
@@ -563,27 +658,34 @@ function examples() {
     }), p('For Weigh, rate value, effort and risk from 1 to 5. Separate options with |. Model answers require Local or ChatGPT.', 'meta'))
 }
 
-function resultView(result) {
+function resultView(result, keepDraft) {
   const area = $('answer')
   area.hidden = false
   const title = { blocked:'Outside my tools', review:'Waiting for review', preview:'Check before sending',
+    page:'Blood Browser',
     today:'Today', answer:result.model, search:'Local search', help:'Tools', decision:'Comparison', discarded:'Discarded' }[result.type]
-  const head = div('subhead', heading(title), iconButton('close', 'Clear result', clearAnswer))
+  const label = result.type === 'page' ? node('h2','kicker reader-label',icon('web',16), title) : heading(title)
+  const head = div('subhead', label, iconButton('close', 'Clear result', clearAnswer))
   const text = p(result.text, 'prose')
-  area.replaceChildren(head, text)
+  area.replaceChildren(head)
+  if (result.type !== 'page' || result.question) area.append(text)
   if (result.choices) {
     for (const c of result.choices) area.append(div('score', node('strong', '', c.name),
       span('meta', `2 × ${c.value} − ${c.effort} − ${c.risk}`), node('strong', '', c.score)))
     area.append(button('Adjust scores', () => compare(result.choices)))
   }
   for (const s of result.sources || []) {
+    if (s.kind === 'web') {
+      area.append(pageView(s, result))
+      continue
+    }
     const hint = s.offset > 18 ? '…' + [...s.body].slice(s.offset - 18).join('') : s.body
     const b = row(s.kind, `[${s.ref}] ${s.title}`, hint || s.why, () => openEntry(s.id, s))
     area.append(b)
   }
   if (result.type === 'answer') {
     lastAnswer = result.text
-    area.append(p('Generated text · No actions taken', 'meta'),
+    area.append(p('Generated text · Nothing saved', 'meta'),
       button('Save as note', () => editor('note', null, { body: lastAnswer }), 'btn', 'note'))
   }
   if (result.review) {
@@ -592,13 +694,22 @@ function resultView(result) {
   }
   if (result.preview) {
     const request = result.preview
+    const source = request.sources.find(s => s.kind === 'web')
+    if (source && !selected && !keepDraft) {
+      // Discarding and rewording a question should reuse the reviewed page.
+      selected = { page:source.id, title:new URL(source.url).hostname, until:source.until }
+      question.value = JSON.parse(request.prompt.input).request
+      $('context').checked = $('previous').checked = false
+    }
     const see = () => {
       const decision = accept => {
         hide()
-        run('cloud', { id: request.id, digest: request.digest, accept })
+        run('cloud', { id: request.id, digest: request.digest, accept }, keepDraft)
       }
       show('Send to ChatGPT?', p(`${request.binding.account} · ${request.binding.model}`),
-        p('This one request uses your ChatGPT plan or credits. The preview expires in two minutes.'), manage(),
+        p('This one request uses your ChatGPT plan or credits. Review by ' + clock(request.until) + '.'), manage(),
+        ...(source ? [heading('Page source'), p(source.url), p('Read ' + stamp(source.readAt) +
+          ' · No saved entries included. Discarding stops the model request.', 'meta')] : []),
         heading('Instructions'), p(request.prompt.instructions, 'prose'),
         heading('Exact input'), node('pre', 'payload', request.prompt.input),
         div('actions', button('Discard', () => decision(false)), button('Send once', () => decision(true), 'btn primary')))
@@ -607,14 +718,14 @@ function resultView(result) {
     see()
   }
   if (result.stats) {
-    const { ms, calls, decision } = result.stats
+    const { ms, calls, decision, tool } = result.stats
     const cost = Number.isSafeInteger(result.tokens) ? ` · ${result.tokens} answer-call tokens` : ''
-    area.append(p(`${decision} · ${calls} model call${calls === 1 ? '' : 's'}${cost} · ${ms} ms`, 'meta stats'))
+    area.append(p(`${tool ? '1 page' : decision} · ${calls} model call${calls === 1 ? '' : 's'}${cost} · ${ms} ms`, 'meta stats'))
   }
   modeControls()
 }
 
-async function stream(path, payload, signal, onDelta) {
+async function stream(path, payload, signal, onDelta, onStatus) {
   const response = await posts(path, payload, signal)
   if (!response.ok) throw apiError((await response.json()).error)
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -628,6 +739,7 @@ async function stream(path, payload, signal, onDelta) {
       for (const line of lines) {
         const item = JSON.parse(line)
         if (item.error) throw apiError(item.error)
+        if (item.status) onStatus(item.status)
         if (item.delta) onDelta(item.delta)
         if (item.result) return item.result
       }
@@ -637,6 +749,7 @@ async function stream(path, payload, signal, onDelta) {
 }
 async function run(path, payload, keepDraft = false) {
   if (pending) return
+  $('toast').hidden = true
   const active = new AbortController()
   pending = active
   clearAnswer()
@@ -662,13 +775,16 @@ async function run(path, payload, keepDraft = false) {
   area.replaceChildren(div('subhead', progress, elapsed), output)
   $('submit').replaceChildren(icon('stop', 21))
   $('submit').setAttribute('aria-label', 'Stop')
-  const controls = [$('mode'), $('context'), $('commands'), $('compare'), question]
+  const controls = [$('mode'), $('context'), $('previous'), $('commands'), $('compare'), $('browse'), question]
   for (const control of controls) control.disabled = true
   try {
     const result = await stream(path, payload, active.signal, delta => {
       if (active.signal.aborted) return
       if (!output.textContent) progress.textContent = 'Writing…'
       output.textContent += delta
+    }, status => {
+      progress.dataset.waiting = 'true'
+      progress.textContent = status
     })
     active.signal.throwIfAborted()
     if (!keepDraft && !['blocked','preview','discarded'].includes(result.type)) {
@@ -677,7 +793,7 @@ async function run(path, payload, keepDraft = false) {
       $('context').checked = false
     }
     await refresh()
-    resultView(result)
+    resultView(result, keepDraft)
     if (!modal.open && page === 'today') {
       area.focus({preventScroll:true})
       area.scrollIntoView({ block: 'nearest' })
@@ -700,6 +816,9 @@ $('settings').append(icon('settings', 22))
 $('settings').onclick = () => { if (state) settings() }
 $('commands').prepend(icon('commands',16))
 $('commands').onclick = examples
+$('browse').prepend(icon('web', 16))
+$('browse').onclick = () => { if (state) browse() }
+question.addEventListener('input', webHint)
 $('compare').onclick = () => compare()
 $('submit').append(icon('up', 22))
 $('mode').onchange = () => {
@@ -718,7 +837,7 @@ $('ask').onsubmit = e => {
   const mode = $('mode').value
   const text = selected && !/^\s*\/(ask|draft|decide)\s/i.test(question.value) ? '/ask ' + question.value : question.value
   run('ask', { text, mode, ...(mode === 'chatgpt' ? { model:selectedModel } : {}),
-    ...(selected && {selected:{id:selected.id,version:selected.version}}),
+    ...(selected?.page ? { page:selected.page } : selected && {selected:{id:selected.id,version:selected.version}}),
     context: !selected && mode !== 'offline' && $('context').checked,
     previous: !selected && mode !== 'offline' && $('previous').checked ? [...lastAnswer].slice(0,3600).join('') : '' })
 }

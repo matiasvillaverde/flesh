@@ -17,13 +17,36 @@ test "direct operations work offline and take priority over a model" {
 }
 
 test "a model suggestion alone cannot authorize an effect" (seed: u64, mut tape: std.Tape) {
-    let hints = ["task", "memory", "note", "draft", "find", "today", "decide", "answer", "erase"]
+    let hints = ["task", "memory", "note", "draft", "find", "today", "decide", "answer", "erase", "browse"]
     let hint = hints[tape.pick(hints.len())]
     let mode = if tape.pick(2) == 1 { "local" } else { "chatgpt" }
     let plan = decide("tea first", mode, hint)
     assert plan.action != "review"
+    assert plan.action != "fetch"
     if plan.action == "infer" { assert mode == "local" }
     if plan.action == "preview" { assert mode == "chatgpt" }
+}
+
+test "a public page is an explicit tool in every model mode" {
+    for mode in ["offline", "local", "chatgpt"] {
+        let page = decide("Please read https://example.com/Trip", mode, "route")
+        assert page.action == "fetch" && page.value == "https://example.com/Trip"
+        assert decide("/browse https://example.com/ When?", mode, "draft").intent == "browse"
+        assert decide("Summarize https://example.com", mode, "").action == "fetch"
+        assert decide("/ask What is on https://example.com?", mode, "route").action == "fetch"
+        assert decide("https://example.com", mode, "browse").action == "stop"
+        assert decide("Can you avoid reading https://example.com", mode, "").action == "stop"
+        assert decide("Can you save https://example.com", mode, "").action == "stop"
+        assert decide("Could you read this: https://example.com", mode, "route").value == "https://example.com"
+        assert decide("Can you browse?", mode, "route").intent == "browser_info"
+        assert decide("Note https://example.com", mode, "browse").action == "review"
+        assert decide("Find https://example.com", mode, "browse").action == "read"
+        assert decide("Send https://example.com", mode, "").action == "stop"
+        assert decide("/browse", mode, "").action == "stop"
+    }
+    assert instructions("answer", "").contains("Blood Browser")
+    assert !instructions("answer", "").contains("[1]")
+    assert instructions("answer", "web").contains("[1]")
 }
 
 test "polite explicit capture keeps only the requested item" {

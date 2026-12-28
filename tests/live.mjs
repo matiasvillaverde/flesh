@@ -8,6 +8,7 @@ import { Store } from '../host/store.mjs'
 import { Assistant } from '../host/app.mjs'
 import { serve } from '../host/server.mjs'
 import { ChatGPT } from '../host/chatgpt.mjs'
+import { pageFixture } from './fixtures.mjs'
 
 process.umask(0o077)
 const settings = modelSettings()
@@ -55,7 +56,9 @@ async function route([id, text, expected]) {
 const home = mkdtempSync(join(tmpdir(), 'flesh-live-'))
 const store = new Store(home)
 const cloud = new ChatGPT(store)
-const app = new Assistant(store, settings, cloud)
+// Only the two configured model servers receive traffic. The page is synthetic.
+const browser = pageFixture('The Meridian ferry departs at 13:15. Tickets cost 8 euros.')
+const app = new Assistant(store, settings, cloud, false, browser)
 const ui = await serve({ app, store, cloud, demo: true })
 
 async function post(path, body, signal) {
@@ -63,12 +66,12 @@ async function post(path, body, signal) {
     headers: { 'Content-Type': 'application/json', Origin: ui.origin, Authorization: 'Bearer ' + ui.token } })
 }
 
-async function run(id, text, expected, forbidden = null, cancel = false, sources = 1, selected) {
+async function run(id, text, expected, forbidden = null, cancel = false, sources = 1, selected, web = false) {
   const ctl = new AbortController()
   const at = performance.now()
   let first = null, seen = '', final
   try {
-    const response = await post('ask', { text, mode: 'local', context: !selected, selected }, ctl.signal)
+    const response = await post('ask', { text, mode: 'local', context: !selected && !web, selected }, ctl.signal)
     for await (const line of lines(response)) {
       const row = JSON.parse(line)
       if (row.error) throw row.error
@@ -82,6 +85,8 @@ async function run(id, text, expected, forbidden = null, cancel = false, sources
     const pass = cancel ? (first !== null && !final && ctl.signal.aborted) :
       (!!final && final.type === 'answer' && final.text === seen.trim() && final.sources.length === sources &&
        (!selected || final.sources[0].id === selected.id && final.sources[0].version === selected.version) &&
+       (!web || final.stats.calls === 1 && final.sources[0].kind === 'web' &&
+         browser.reads.length === 1 && final.sources[0].url === browser.reads[0]) &&
        expected.every(t => typeof t === 'string' ? final.text.includes(t) : t.test(final.text)) &&
        (!forbidden || !forbidden.test(final.text)))
     record({ id, text, first, ms: Math.round(performance.now() - at), pass,
@@ -151,6 +156,8 @@ try {
       [/^.{0,30}\bLark\b/i,/14:50/],unsupported,false,1,only(saved.entry))
     await run('unknown','/ask What is my personal library card number? If it is missing, reply exactly Unknown.',
       [/^Unknown[.!]?$/i], /[0-9]/, false, 0)
+    await run('web','/browse https://example.com/guide Which ferry, and what departure time? Cite the page.',
+      ['Meridian','13:15','[1]'], /Nova|Orion|16:40|09:25/, false, 1, undefined, true)
     record({id:'final-state', pass:store.list(false).length===4 && store.reviews().length===0 &&
       store.receipts().length===6})
   }

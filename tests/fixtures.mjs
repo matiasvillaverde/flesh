@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Store } from '../host/store.mjs'
 import { Assistant } from '../host/app.mjs'
+import { tool } from '../host/browser.mjs'
 import { ChatGPT } from '../host/chatgpt.mjs'
 import { serve } from '../host/server.mjs'
 
@@ -17,7 +18,7 @@ export function fixture(t, options = {}) {
   const store = new Store(dir, clock)
   const settings = { local:null, decision:null, ...options.settings }
   const cloud = options.cloud ?? new ChatGPT(store, options.fetch ?? (() => { throw Error('unapproved network access') }))
-  const app = new Assistant(store, settings, cloud)
+  const app = new Assistant(store, settings, cloud, false, options.browser)
   const commit = (proposal, accept = true) => store.resolve(review(proposal, accept))
   const create = (kind, title, body = '', more = {}) =>
     commit(store.propose({ op:'create', entry:{ kind, title, body, ...more } })).entry
@@ -31,6 +32,20 @@ export function fixture(t, options = {}) {
 
 export const review = (p, accept = true) => ({ id:p.id, digest:p.digest, accept })
 export const code = expected => err => err?.code === expected
+
+// All model and dashboard tests stay offline, including web read tests.
+export function pageFixture(body = 'The lighthouse opens at 10. Last ferry at 18:20.') {
+  const reads = []
+  return {
+    reads,
+    status:() => ({ ...tool, ready:true }),
+    async read(url, signal) {
+      signal.throwIfAborted()
+      reads.push(url.href)
+      return { kind:'web', ref:1, title:'Island guide', url:url.href, body, clipped:false }
+    }
+  }
+}
 
 export async function server(t, options) {
   const f = fixture(t, options)
